@@ -9,19 +9,42 @@ import StepIndicator from "@/components/StepIndicator";
 import ProgressIndicator from "@/components/ProgressIndicator";
 import SettingsPanel from "@/components/SettingsPanel";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { useQuery } from "@tanstack/react-query";
+import { apiRequest, queryClient } from "@/lib/queryClient";
+import { useToast } from "@/hooks/use-toast";
 
 type Step = "script" | "generate" | "download";
+
+interface GeneratedVideo {
+  id: string;
+  title: string;
+  videoPath: string;
+  thumbnailPath: string | null;
+  duration: number;
+  fileSize: number;
+  script: string;
+  createdAt: string;
+}
 
 export default function VideoStudio() {
   const [currentStep, setCurrentStep] = useState<Step>("script");
   const [isGenerating, setIsGenerating] = useState(false);
   const [progress, setProgress] = useState(0);
-  const [generatedVideo, setGeneratedVideo] = useState<any>(null);
+  const [progressStatus, setProgressStatus] = useState("");
+  const [generatedVideo, setGeneratedVideo] = useState<GeneratedVideo | null>(null);
   const [settings, setSettings] = useState({
     music: "upbeat",
     subtitles: true,
     style: "modern",
   });
+  const { toast } = useToast();
+
+  // Fetch videos library
+  const { data: videosData } = useQuery<{ videos: GeneratedVideo[] }>({
+    queryKey: ["/api/videos"],
+  });
+
+  const videos = videosData?.videos || [];
 
   const steps: Array<{
     id: number;
@@ -55,36 +78,92 @@ export default function VideoStudio() {
     },
   ];
 
-  const handleGenerate = (topic: string, script: string) => {
-    setIsGenerating(true);
-    setCurrentStep("generate");
-    setProgress(0);
+  const handleGenerate = async (topic: string, script: string) => {
+    let progressInterval: NodeJS.Timeout | null = null;
+    
+    try {
+      setIsGenerating(true);
+      setCurrentStep("generate");
+      setProgress(0);
+      setProgressStatus("Preparing video generation");
 
-    const interval = setInterval(() => {
-      setProgress((prev) => {
-        if (prev >= 100) {
-          clearInterval(interval);
-          setIsGenerating(false);
-          setCurrentStep("download");
-          setGeneratedVideo({
-            id: Date.now().toString(),
-            title: topic,
-            videoUrl:
-              "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/BigBuckBunny.mp4",
-            duration: "2:45",
-            fileSize: "12.3 MB",
-            resolution: "1920x1080",
-          });
-          return 100;
-        }
-        return prev + 5;
+      // Simulate progress updates
+      progressInterval = setInterval(() => {
+        setProgress((prev) => {
+          if (prev >= 95) return prev;
+          return prev + 1;
+        });
+      }, 300);
+
+      // Update progress messages
+      setTimeout(() => setProgressStatus("Generating script"), 500);
+      setTimeout(() => setProgressStatus("Creating video scenes"), 3000);
+      setTimeout(() => setProgressStatus("Adding background music"), 6000);
+      setTimeout(() => setProgressStatus("Generating subtitles"), 9000);
+
+      // Make API call
+      const response = await apiRequest("POST", "/api/generate-video", {
+        topic,
+        script,
+        settings,
       });
-    }, 200);
+
+      if (progressInterval) {
+        clearInterval(progressInterval);
+        progressInterval = null;
+      }
+
+      if (!response.ok) {
+        const error = await response.json();
+        throw new Error(error.message || "Failed to generate video");
+      }
+
+      const data = await response.json();
+      setProgress(100);
+      setProgressStatus("Video generated successfully!");
+
+      setTimeout(() => {
+        setIsGenerating(false);
+        setCurrentStep("download");
+        setGeneratedVideo(data.video);
+        queryClient.invalidateQueries({ queryKey: ["/api/videos"] });
+        
+        toast({
+          title: "Video Generated!",
+          description: "Your video is ready to preview and download.",
+        });
+      }, 500);
+    } catch (error: any) {
+      // Clean up interval in error path
+      if (progressInterval) {
+        clearInterval(progressInterval);
+        progressInterval = null;
+      }
+      
+      setIsGenerating(false);
+      setCurrentStep("script");
+      toast({
+        title: "Generation Failed",
+        description: error.message || "Failed to generate video. Please try again.",
+        variant: "destructive",
+      });
+    }
   };
 
   const handleDownload = () => {
-    console.log("Download video:", generatedVideo);
-    alert("Video download started!");
+    if (generatedVideo) {
+      const link = document.createElement("a");
+      link.href = generatedVideo.videoPath;
+      link.download = `${generatedVideo.title.replace(/[^a-z0-9]/gi, "_")}.mp4`;
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      
+      toast({
+        title: "Download Started",
+        description: "Your video is being downloaded.",
+      });
+    }
   };
 
   const handleRegenerate = () => {
@@ -95,6 +174,25 @@ export default function VideoStudio() {
   const handleNewVideo = () => {
     setCurrentStep("script");
     setGeneratedVideo(null);
+  };
+
+  const handlePlayVideo = (id: string) => {
+    const video = videos.find((v: any) => v.id === id);
+    if (video) {
+      setGeneratedVideo(video);
+      setCurrentStep("download");
+    }
+  };
+
+  const formatFileSize = (bytes: number): string => {
+    const mb = bytes / (1024 * 1024);
+    return `${mb.toFixed(1)} MB`;
+  };
+
+  const formatDuration = (seconds: number): string => {
+    const mins = Math.floor(seconds / 60);
+    const secs = seconds % 60;
+    return `${mins}:${secs.toString().padStart(2, "0")}`;
   };
 
   return (
@@ -131,7 +229,7 @@ export default function VideoStudio() {
                 Create Video
               </TabsTrigger>
               <TabsTrigger value="library" data-testid="tab-library">
-                My Videos
+                My Videos ({videos.length})
               </TabsTrigger>
             </TabsList>
 
@@ -149,17 +247,9 @@ export default function VideoStudio() {
                     <div className="bg-card border border-card-border rounded-lg p-12">
                       <ProgressIndicator
                         progress={progress}
-                        status={
-                          progress < 30
-                            ? "Generating script"
-                            : progress < 60
-                            ? "Creating video scenes"
-                            : progress < 85
-                            ? "Adding background music"
-                            : "Generating subtitles"
-                        }
+                        status={progressStatus}
                         estimatedTime={
-                          progress < 50 ? "1 minute" : "30 seconds"
+                          progress < 50 ? "1-2 minutes" : "30 seconds"
                         }
                       />
                     </div>
@@ -167,7 +257,11 @@ export default function VideoStudio() {
 
                   {currentStep === "download" && generatedVideo && (
                     <VideoPlayer
-                      {...generatedVideo}
+                      videoUrl={generatedVideo.videoPath}
+                      title={generatedVideo.title}
+                      duration={formatDuration(generatedVideo.duration)}
+                      fileSize={formatFileSize(generatedVideo.fileSize)}
+                      resolution="1920x1080"
                       onDownload={handleDownload}
                       onRegenerate={handleRegenerate}
                     />
@@ -185,8 +279,15 @@ export default function VideoStudio() {
 
             <TabsContent value="library">
               <VideoLibrary
-                videos={[]}
-                onPlayVideo={(id) => console.log("Play video:", id)}
+                videos={videos.map((v: any) => ({
+                  id: v.id,
+                  title: v.title,
+                  thumbnail: v.thumbnailPath || "https://images.unsplash.com/photo-1478720568477-152d9b164e26?w=400&h=300&fit=crop",
+                  duration: formatDuration(v.duration),
+                  fileSize: formatFileSize(v.fileSize),
+                  createdAt: new Date(v.createdAt).toLocaleDateString(),
+                }))}
+                onPlayVideo={handlePlayVideo}
               />
             </TabsContent>
           </Tabs>

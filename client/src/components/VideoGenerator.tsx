@@ -5,6 +5,8 @@ import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { Label } from "@/components/ui/label";
 import { Sparkles, Wand2 } from "lucide-react";
+import { apiRequest } from "@/lib/queryClient";
+import { useToast } from "@/hooks/use-toast";
 
 interface VideoGeneratorProps {
   onGenerate: (topic: string, script: string) => void;
@@ -18,15 +20,39 @@ export default function VideoGenerator({
   const [topic, setTopic] = useState("");
   const [script, setScript] = useState("");
   const [isGeneratingScript, setIsGeneratingScript] = useState(false);
+  const { toast } = useToast();
 
-  const handleGenerateScript = () => {
-    setIsGeneratingScript(true);
-    setTimeout(() => {
-      setScript(
-        `Welcome to ${topic}!\n\nIn this video, we'll explore the fascinating world of ${topic}. From the basics to advanced concepts, we'll cover everything you need to know.\n\nLet's dive in and discover what makes ${topic} so important and how you can get started today.`
-      );
+  const handleGenerateScript = async () => {
+    if (!topic) return;
+    
+    try {
+      setIsGeneratingScript(true);
+      
+      const response = await apiRequest("POST", "/api/generate-script", {
+        topic,
+      });
+
+      if (!response.ok) {
+        const error = await response.json();
+        throw new Error(error.message || "Failed to generate script");
+      }
+
+      const data = await response.json();
+      setScript(data.script);
+      
+      toast({
+        title: "Script Generated!",
+        description: "Your AI-generated script is ready. Review and edit as needed.",
+      });
+    } catch (error: any) {
+      toast({
+        title: "Script Generation Failed",
+        description: error.message || "Failed to generate script. Please try again.",
+        variant: "destructive",
+      });
+    } finally {
       setIsGeneratingScript(false);
-    }, 2000);
+    }
   };
 
   const handleGenerate = () => {
@@ -60,10 +86,11 @@ export default function VideoGenerator({
                 onChange={(e) => setTopic(e.target.value)}
                 className="flex-1 text-xl"
                 data-testid="input-topic"
+                disabled={isGenerating}
               />
               <Button
                 onClick={handleGenerateScript}
-                disabled={!topic || isGeneratingScript}
+                disabled={!topic || isGeneratingScript || isGenerating}
                 variant="secondary"
                 data-testid="button-generate-script"
               >
@@ -98,6 +125,7 @@ export default function VideoGenerator({
               onChange={(e) => setScript(e.target.value)}
               className="min-h-48 resize-none text-base"
               data-testid="input-script"
+              disabled={isGenerating}
             />
           </div>
 
