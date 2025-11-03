@@ -1,37 +1,45 @@
-import { type User, type InsertUser } from "@shared/schema";
+import { type Video, type InsertVideo } from "@shared/schema";
 import { randomUUID } from "crypto";
 
-// modify the interface with any CRUD methods
-// you might need
-
 export interface IStorage {
-  getUser(id: string): Promise<User | undefined>;
-  getUserByUsername(username: string): Promise<User | undefined>;
-  createUser(user: InsertUser): Promise<User>;
+  // Video operations
+  getVideo(id: string): Promise<Video | undefined>;
+  getAllVideos(): Promise<Video[]>;
+  createVideo(video: InsertVideo): Promise<Video>;
+  deleteVideo(id: string): Promise<void>;
 }
 
 export class MemStorage implements IStorage {
-  private users: Map<string, User>;
+  private videos: Map<string, Video>;
 
   constructor() {
-    this.users = new Map();
+    this.videos = new Map();
   }
 
-  async getUser(id: string): Promise<User | undefined> {
-    return this.users.get(id);
+  async getVideo(id: string): Promise<Video | undefined> {
+    return this.videos.get(id);
   }
 
-  async getUserByUsername(username: string): Promise<User | undefined> {
-    return Array.from(this.users.values()).find(
-      (user) => user.username === username,
+  async getAllVideos(): Promise<Video[]> {
+    return Array.from(this.videos.values()).sort(
+      (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
     );
   }
 
-  async createUser(insertUser: InsertUser): Promise<User> {
+  async createVideo(insertVideo: InsertVideo): Promise<Video> {
     const id = randomUUID();
-    const user: User = { ...insertUser, id };
-    this.users.set(id, user);
-    return user;
+    const video: Video = {
+      ...insertVideo,
+      thumbnailPath: insertVideo.thumbnailPath ?? null,
+      id,
+      createdAt: new Date(),
+    };
+    this.videos.set(id, video);
+    return video;
+  }
+
+  async deleteVideo(id: string): Promise<void> {
+    this.videos.delete(id);
   }
 }
 
